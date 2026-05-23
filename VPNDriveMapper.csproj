@@ -49,6 +49,7 @@
     <Compile Include="Services\DriveMapper.cs" />
     <Compile Include="Services\TrayManager.cs" />
     <Compile Include="Services\VpnDetector.cs" />
+    <Compile Include="Services\VpnStatusStabilizer.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="TrayApplicationContext.cs" />
   </ItemGroup>

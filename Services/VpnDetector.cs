@@ -9,10 +9,13 @@ namespace VPNDriveMapper.Services
     {
         public event EventHandler<bool> VpnStatusChanged;
 
+        private static readonly TimeSpan DisconnectGracePeriod = TimeSpan.FromSeconds(15);
+        private static readonly TimeSpan ConnectGracePeriod = TimeSpan.FromSeconds(3);
+
         private readonly Models.VpnSettings _settings;
+        private readonly VpnStatusStabilizer _statusStabilizer;
         private CancellationTokenSource _cts;
         private Task _monitorTask;
-        private bool _lastStatus = false;
         private int _isChecking;
         private bool _networkEventsRegistered;
 
@@ -21,6 +24,7 @@ namespace VPNDriveMapper.Services
         public VpnDetector(Models.VpnSettings settings)
         {
             _settings = settings;
+            _statusStabilizer = new VpnStatusStabilizer(DisconnectGracePeriod, ConnectGracePeriod);
             IsConnected = false;
         }
 
@@ -28,6 +32,7 @@ namespace VPNDriveMapper.Services
         {
             _settings.TargetIp = settings.TargetIp;
             _settings.CheckInterval = settings.CheckInterval;
+            _statusStabilizer.Reset(IsConnected);
         }
 
         public void Start()
@@ -103,14 +108,13 @@ namespace VPNDriveMapper.Services
             try
             {
                 bool currentStatus = CheckVpnConnection();
-                if (currentStatus != _lastStatus)
+                if (_statusStabilizer.ProcessRawStatus(currentStatus))
                 {
-                    _lastStatus = currentStatus;
-                    IsConnected = currentStatus;
+                    IsConnected = _statusStabilizer.IsConnected;
                     EventHandler<bool> handler = VpnStatusChanged;
                     if (handler != null)
                     {
-                        handler(this, currentStatus);
+                        handler(this, IsConnected);
                     }
                 }
             }

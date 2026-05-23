@@ -17,6 +17,7 @@ namespace VPNDriveMapper
         private readonly TrayManager _trayManager;
         private AppConfig _config;
         private bool _isVpnConnected;
+        private bool _hasKnownVpnStatus;
         private bool _isExiting;
         private readonly object _driveOperationLock = new object();
         private int _driveOperationVersion;
@@ -85,8 +86,23 @@ namespace VPNDriveMapper
 
         private void ApplyVpnStatus(bool isConnected, bool showBalloon)
         {
+            bool statusChanged = !_hasKnownVpnStatus || _isVpnConnected != isConnected;
+
+            if (!statusChanged)
+            {
+                RefreshTray();
+                return;
+            }
+
+            bool shouldRunDriveOperation = _hasKnownVpnStatus || isConnected;
+            _hasKnownVpnStatus = true;
             _isVpnConnected = isConnected;
             RefreshTray();
+
+            if (!shouldRunDriveOperation)
+            {
+                return;
+            }
 
             if (isConnected)
             {
@@ -292,7 +308,7 @@ namespace VPNDriveMapper
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(CreateVpnSettingsMenu());
             menu.Items.Add(CreateDriveMappingsMenu());
-            menu.Items.Add(CreateProgramSettingsMenu());
+            menu.Items.Add(CreateAutoStartMenuItem());
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(_trayManager.CreateExitMenuItem());
 
@@ -376,10 +392,8 @@ namespace VPNDriveMapper
             return mappingsMenu;
         }
 
-        private ToolStripMenuItem CreateProgramSettingsMenu()
+        private ToolStripMenuItem CreateAutoStartMenuItem()
         {
-            ToolStripMenuItem programMenu = _trayManager.CreateMenuItem("程序设置", TrayMenuIconKind.Settings);
-
             ToolStripMenuItem autoStartItem = _trayManager.CreateMenuItem("开机自启动", TrayMenuIconKind.Power);
             autoStartItem.Checked = _config.AutoStart;
             autoStartItem.Click += (s, e) =>
@@ -389,9 +403,7 @@ namespace VPNDriveMapper
                 ConfigManager.Save(_config);
                 RefreshTray();
             };
-            programMenu.DropDownItems.Add(autoStartItem);
-
-            return programMenu;
+            return autoStartItem;
         }
 
         private void EditTargetIp()
