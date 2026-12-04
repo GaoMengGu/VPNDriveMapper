@@ -20,12 +20,17 @@ namespace VPNDriveMapper.Models
         [XmlElement("MinimizeToTray")]
         public bool MinimizeToTray { get; set; }
 
+        public bool AtrustGuardEnabled { get; set; }
+        public bool AutoUpdateEnabled { get; set; }
+
         public AppConfig()
         {
             VpnSettings = new VpnSettings();
             DriveMappings = new List<DriveMapping>();
             AutoStart = false;
             MinimizeToTray = true;
+            AtrustGuardEnabled = true;
+            AutoUpdateEnabled = true;
         }
     }
 

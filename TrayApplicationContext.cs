@@ -23,6 +23,12 @@ namespace VPNDriveMapper
         private int _driveOperationVersion;
         private int _activeDriveOperations;
         private int _mappedConfiguredCount;
+        private readonly UpdateManager _updates = new UpdateManager();
+        private readonly Timer _maintenanceTimer = new Timer { Interval = 60000 };
+        private DateTime _nextUpdateCheck = DateTime.MinValue;
+        private bool _updateBusy;
+        private bool _atrustBusy;
+        private bool _atrustPrompted;
 
         public TrayApplicationContext()
         {
@@ -47,6 +53,67 @@ namespace VPNDriveMapper
 
             _vpnDetector.VpnStatusChanged += OnVpnStatusChanged;
             _vpnDetector.Start();
+            _maintenanceTimer.Tick += async (s, e) => await RunMaintenanceAsync();
+            _maintenanceTimer.Start();
+            _dispatcher.BeginInvoke(new Action(async () => await RunMaintenanceAsync()));
+        }
+
+        private async Task RunMaintenanceAsync()
+        {
+            if (_isExiting) return;
+            if (_config.AtrustGuardEnabled && !_atrustPrompted && AtrustManager.IsDetected && !AtrustManager.IsInstalled)
+            {
+                _atrustPrompted = true;
+                await ManageAtrustAsync("Install");
+            }
+            if (_config.AutoUpdateEnabled && DateTime.UtcNow >= _nextUpdateCheck)
+                await CheckUpdatesAsync(false);
+        }
+
+        private async Task ManageAtrustAsync(string action)
+        {
+            if (_atrustBusy) return;
+            _atrustBusy = true;
+            RebuildTrayMenu();
+            try
+            {
+                if (action == "Install")
+                    _trayManager.ShowBalloonTip("检测到 aTrust", "正在设置按需启动，请允许管理员授权。完全退出 aTrust 后会自动清理后台。", ToolTipIcon.Info);
+                await AtrustManager.RunAsync(action);
+                if (action == "Start") AtrustManager.OpenClient();
+                if (action == "Install" || action == "Restore")
+                {
+                    _config.AtrustGuardEnabled = action == "Install";
+                    ConfigManager.Save(_config);
+                }
+                if (!_isExiting) _trayManager.ShowBalloonTip("aTrust", action == "Restore" ? "已恢复接管前设置。" : "操作完成；闲置时会禁用后台和自恢复任务。", ToolTipIcon.Info);
+            }
+            catch (Exception ex)
+            {
+                if (action == "Install") { _config.AtrustGuardEnabled = false; ConfigManager.Save(_config); }
+                if (!_isExiting) MessageBox.Show(ex.Message, "aTrust 操作未完成", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally { _atrustBusy = false; if (!_isExiting) RebuildTrayMenu(); }
+        }
+
+        private async Task CheckUpdatesAsync(bool manual)
+        {
+            if (_updateBusy || _isExiting) return;
+            _updateBusy = true;
+            _nextUpdateCheck = DateTime.UtcNow.AddHours(6);
+            RebuildTrayMenu();
+            try
+            {
+                bool ready = await _updates.CheckAndDownloadAsync();
+                if (!_isExiting && (ready || manual))
+                    _trayManager.ShowBalloonTip("软件更新", ready ? "新版 " + _updates.ReadyVersion + " 已下载并校验，请从托盘菜单重启安装。" : "当前已是最新版本。", ToolTipIcon.Info);
+            }
+            catch (Exception ex)
+            {
+                if (manual && !_isExiting) MessageBox.Show(ex.Message, "检查更新失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                System.Diagnostics.Debug.WriteLine("更新失败: " + ex.Message);
+            }
+            finally { _updateBusy = false; if (!_isExiting) RebuildTrayMenu(); }
         }
 
         private void NormalizeConfig()
@@ -309,10 +376,57 @@ namespace VPNDriveMapper
             menu.Items.Add(CreateVpnSettingsMenu());
             menu.Items.Add(CreateDriveMappingsMenu());
             menu.Items.Add(CreateAutoStartMenuItem());
+            menu.Items.Add(CreateAtrustMenu());
+            menu.Items.Add(CreateUpdateMenu());
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(_trayManager.CreateExitMenuItem());
 
             _trayManager.SetContextMenu(menu);
+        }
+
+        private ToolStripMenuItem CreateAtrustMenu()
+        {
+            ToolStripMenuItem menu = _trayManager.CreateMenuItem("aTrust 按需管理", TrayMenuIconKind.Vpn);
+            bool installed = AtrustManager.IsInstalled;
+            ToolStripMenuItem toggle = new ToolStripMenuItem("闲置时自动禁用 aTrust") { Checked = _config.AtrustGuardEnabled && installed, Enabled = !_atrustBusy && AtrustManager.IsDetected };
+            toggle.Click += async (s, e) => await ManageAtrustAsync(installed && _config.AtrustGuardEnabled ? "Restore" : "Install");
+            menu.DropDownItems.Add(toggle);
+            ToolStripMenuItem start = new ToolStripMenuItem("启动 aTrust") { Enabled = installed && !_atrustBusy };
+            start.Click += async (s, e) => await ManageAtrustAsync("Start");
+            menu.DropDownItems.Add(start);
+            ToolStripMenuItem stop = new ToolStripMenuItem("清理已退出的 aTrust 后台") { Enabled = installed && !_atrustBusy };
+            stop.Click += async (s, e) => await ManageAtrustAsync("Stop");
+            menu.DropDownItems.Add(stop);
+            if (!AtrustManager.IsDetected) menu.DropDownItems.Add(new ToolStripMenuItem("未检测到 aTrust") { Enabled = false });
+            return menu;
+        }
+
+        private ToolStripMenuItem CreateUpdateMenu()
+        {
+            ToolStripMenuItem menu = _trayManager.CreateMenuItem("软件更新 · " + UpdateManager.CurrentVersion, TrayMenuIconKind.Settings);
+            ToolStripMenuItem automatic = new ToolStripMenuItem("自动检查并下载 GitHub 更新") { Checked = _config.AutoUpdateEnabled };
+            automatic.Click += async (s, e) =>
+            {
+                _config.AutoUpdateEnabled = !_config.AutoUpdateEnabled;
+                ConfigManager.Save(_config);
+                RebuildTrayMenu();
+                if (_config.AutoUpdateEnabled) await CheckUpdatesAsync(false);
+            };
+            menu.DropDownItems.Add(automatic);
+            ToolStripMenuItem check = new ToolStripMenuItem(_updateBusy ? "正在检查／下载…" : "立即检查更新") { Enabled = !_updateBusy };
+            check.Click += async (s, e) => await CheckUpdatesAsync(true);
+            menu.DropDownItems.Add(check);
+            if (_updates.ReadyExecutable != null)
+            {
+                ToolStripMenuItem install = new ToolStripMenuItem("重启安装 " + _updates.ReadyVersion) { Enabled = !_isDriveOperationRunning && !_atrustBusy && !_updateBusy };
+                install.Click += (s, e) =>
+                {
+                    try { _updates.BeginInstall(); ExitApplication(); }
+                    catch (Exception ex) { MessageBox.Show(ex.Message, "安装更新失败"); }
+                };
+                menu.DropDownItems.Add(install);
+            }
+            return menu;
         }
 
         private ToolStripMenuItem CreateVpnSettingsMenu()
@@ -757,6 +871,9 @@ namespace VPNDriveMapper
             }
 
             _isExiting = true;
+            _maintenanceTimer.Stop();
+            _maintenanceTimer.Dispose();
+            _updates.Dispose();
             _vpnDetector.Stop();
             lock (_driveOperationLock)
             {
