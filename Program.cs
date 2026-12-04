@@ -9,8 +9,14 @@ namespace VPNDriveMapper
         private static Mutex _mutex;
 
         [STAThread]
-        static void Main()
+        static void Main(string[] args)
         {
+            if (args.Length == 3 && args[0] == "--apply-update")
+            {
+                try { Services.UpdateManager.ApplyUpdate(args[1], int.Parse(args[2])); }
+                catch (Exception ex) { MessageBox.Show("更新未完成，原程序已保留：" + ex.Message, "更新失败"); }
+                return;
+            }
             bool createdNew;
             _mutex = new Mutex(true, "VPNDriveMapper_SingleInstance", out createdNew);
 

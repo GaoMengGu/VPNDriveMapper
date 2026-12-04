@@ -26,6 +26,13 @@ jobs:
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
+      - name: Stamp version
+        shell: pwsh
+        run: |
+          $version = "0.2.$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT"
+          (Get-Content Properties/AssemblyInfo.cs -Raw).Replace('0.2.0.0', $version) |
+            Set-Content Properties/AssemblyInfo.cs -Encoding utf8
+
       - name: Build
         shell: pwsh
         run: |
@@ -34,11 +41,19 @@ jobs:
             /p:Platform="AnyCPU" `
             /p:RestorePackages=false
 
+      - name: Test
+        shell: pwsh
+        run: |
+          dotnet run --project Tests/VPNDriveMapper.Tests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -NoProfile -File Tests/Test-AtrustGuard.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Package
         id: package
         shell: pwsh
         run: |
-          $tag = "v0.1.$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT"
+          $tag = "v0.2.$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT"
           $archiveName = "$env:APP_NAME-$tag.zip"
           $distDir = Join-Path $env:GITHUB_WORKSPACE "dist"
           $releaseDir = Join-Path $env:GITHUB_WORKSPACE "bin\$env:CONFIGURATION"

@@ -1,0 +1,22 @@
+name: Check
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build and test
+        shell: pwsh
+        run: |
+          msbuild VPNDriveMapper.csproj /p:Configuration=Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet run --project Tests/VPNDriveMapper.Tests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -NoProfile -File Tests/Test-AtrustGuard.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
